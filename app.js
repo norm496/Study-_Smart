@@ -5,6 +5,16 @@
 // ==========================================
 
 // ---------- APP DATA ----------
+function loadObject(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch (error) {
+    console.error("Unable to load " + key, error);
+    return {};
+  }
+}
+
 function loadArray(key) {
   try {
     const value = JSON.parse(localStorage.getItem(key) || "[]");
@@ -17,6 +27,8 @@ function loadArray(key) {
 
 let schedules = loadArray("schedules");
 let tasks = loadArray("tasks");
+let generatedStudyPlan = loadObject("generatedStudyPlan");
+let calendarViewDate = new Date();
 
 let seconds = 25 * 60;
 let timerInterval = null;
@@ -68,13 +80,18 @@ function updateDashboard() {
   const bar = document.getElementById("progressBar");
   const message = document.getElementById("progressText");
 
-  const completed = tasks.filter(task => task.done).length;
+  const generatedItems = Object.values(generatedStudyPlan || {})
+    .flat()
+    .filter(item => item.type === "study");
+  const allTrackableTasks = tasks.length + generatedItems.length;
+  const completed = tasks.filter(task => task.done).length +
+    generatedItems.filter(item => item.done).length;
 
-  const percent = tasks.length
-    ? Math.round((completed / tasks.length) * 100)
+  const percent = allTrackableTasks
+    ? Math.round((completed / allTrackableTasks) * 100)
     : 0;
 
-  if (total) total.textContent = tasks.length;
+  if (total) total.textContent = allTrackableTasks;
   if (completedDisplay) completedDisplay.textContent = completed;
   if (percentage) percentage.textContent = percent + "%";
   if (bar) bar.style.width = percent + "%";
@@ -684,6 +701,8 @@ function generateStudySchedule() {
         if (!slot) continue;
 
         plan[dateKey].push({
+          id: "study-" + Date.now() + "-" + Math.random().toString(36).slice(2),
+          done: false,
           type: "study",
           subject: task.subject,
           topic: task.topic,
@@ -694,9 +713,11 @@ function generateStudySchedule() {
         });
 
         plan[dateKey].push({
+          id: "break-" + Date.now() + "-" + Math.random().toString(36).slice(2),
+          done: false,
           type: "break",
-          subject: "📱 Social Media Break",
-          topic: "Enjoy a 5-minute break!",
+          subject: "☕ Bio Break",
+          topic: "Rest, hydrate, stretch, or use the restroom.",
           start: slot.breakStart,
           end: slot.breakEnd
         });
@@ -785,7 +806,7 @@ function generateStudySchedule() {
       const card = document.createElement("div");
 
       card.className = item.type === "break"
-        ? "generated-task social-break"
+        ? "generated-task Bio-break"
         : "generated-task";
 
       const time = document.createElement("p");
@@ -798,7 +819,7 @@ function generateStudySchedule() {
       const details = document.createElement("p");
 
       if (item.type === "break") {
-        details.textContent = "5-minute social media break";
+        details.textContent = "5-minute Bio break";
         totalBreaks++;
       } else {
         details.textContent =
@@ -810,6 +831,29 @@ function generateStudySchedule() {
       }
 
       card.append(time, title, details);
+
+      if (item.type === "study") {
+        const checklistLabel = document.createElement("label");
+        checklistLabel.className = "generated-checklist";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = Boolean(item.done);
+        checkbox.setAttribute("aria-label", "Mark " + item.subject + " as completed");
+        checkbox.onchange = () => toggleGeneratedTask(dateKey, item.id, checkbox.checked);
+
+        const checklistText = document.createElement("span");
+        checklistText.textContent = item.done ? "Completed" : "Mark as completed";
+
+        if (item.done) {
+          title.classList.add("generated-completed");
+          checklistText.classList.add("generated-completed");
+        }
+
+        checklistLabel.append(checkbox, checklistText);
+        card.appendChild(checklistLabel);
+      }
+
       dayCard.appendChild(card);
     });
 
@@ -847,15 +891,14 @@ function generateStudySchedule() {
   const summary = document.createElement("p");
   summary.textContent =
     "Total study sessions: " + totalStudySessions +
-    " | Social media breaks: " + totalBreaks;
+    " | Bio Breaks: " + totalBreaks;
 
   output.appendChild(summary);
 
   // SAVE GENERATED PLAN
-  localStorage.setItem(
-    "generatedStudyPlan",
-    JSON.stringify(plan)
-  );
+  generatedStudyPlan = plan;
+  localStorage.setItem("generatedStudyPlan", JSON.stringify(generatedStudyPlan));
+  renderStudyCalendar();
 
   localStorage.setItem(
     "studyAvailability",
@@ -882,13 +925,117 @@ function generateStudySchedule() {
 
 
 // ==========================================
-// CALENDAR
+// GENERATED CHECKLIST + STUDY CALENDAR
 // ==========================================
+
+function toggleGeneratedTask(dateKey, itemId, isDone) {
+  const dayItems = generatedStudyPlan[dateKey] || [];
+  const item = dayItems.find(entry => entry.id === itemId);
+  if (!item) return;
+
+  item.done = Boolean(isDone);
+  localStorage.setItem("generatedStudyPlan", JSON.stringify(generatedStudyPlan));
+  renderGeneratedPlanFromSavedData();
+  renderStudyCalendar();
+  updateDashboard();
+  playStudySound("success");
+}
+
+function renderGeneratedPlanFromSavedData() {
+  const output = document.getElementById("generatedSchedule");
+  if (!output) return;
+
+  // Refresh the checklist state without regenerating or changing the plan.
+  const checkboxes = output.querySelectorAll(".generated-checklist input[type='checkbox']");
+  const studyItems = Object.keys(generatedStudyPlan).sort().flatMap(dateKey =>
+    (generatedStudyPlan[dateKey] || [])
+      .filter(item => item.type === "study")
+      .map(item => ({ dateKey, item }))
+  );
+
+  checkboxes.forEach((checkbox, index) => {
+    const entry = studyItems[index];
+    if (!entry) return;
+    checkbox.checked = Boolean(entry.item.done);
+    const text = checkbox.nextElementSibling;
+    if (text) {
+      text.textContent = entry.item.done ? "Completed" : "Mark as completed";
+      text.classList.toggle("generated-completed", Boolean(entry.item.done));
+    }
+    const title = checkbox.closest(".generated-task")?.querySelector("h4");
+    if (title) title.classList.toggle("generated-completed", Boolean(entry.item.done));
+  });
+}
+
+function renderStudyCalendar() {
+  const grid = document.getElementById("studyCalendarGrid");
+  const monthLabel = document.getElementById("calendarMonthLabel");
+  if (!grid || !monthLabel) return;
+
+  const year = calendarViewDate.getFullYear();
+  const month = calendarViewDate.getMonth();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  monthLabel.textContent = calendarViewDate.toLocaleDateString(
+    language === "tl" ? "fil-PH" : "en-US",
+    { month: "long", year: "numeric" }
+  );
+
+  grid.innerHTML = "";
+  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].forEach(day => {
+    const heading = document.createElement("div");
+    heading.className = "calendar-weekday";
+    heading.textContent = language === "tl"
+      ? ["Lin", "Lun", "Mar", "Miy", "Huw", "Biy", "Sab"][["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].indexOf(day)]
+      : day;
+    grid.appendChild(heading);
+  });
+
+  for (let blank = 0; blank < firstDay; blank++) {
+    const empty = document.createElement("div");
+    empty.className = "calendar-empty";
+    grid.appendChild(empty);
+  }
+
+  const selectedDate = document.getElementById("calendarDate")?.value || "";
+  for (let day = 1; day <= daysInMonth; day++) {
+    const date = new Date(year, month, day);
+    const key = makeDateKey(date);
+    const hasGenerated = (generatedStudyPlan[key] || []).length > 0;
+    const hasManual = schedules.some(item => item.date === key) ||
+      tasks.some(item => item.deadline === key);
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "calendar-day";
+    if (key === selectedDate) button.classList.add("selected");
+    if (hasGenerated || hasManual) button.classList.add("has-schedule");
+    button.textContent = day;
+    button.setAttribute("aria-label", key + (hasGenerated ? ", generated schedule" : ""));
+
+    button.onclick = () => {
+      const dateInput = document.getElementById("calendarDate");
+      if (dateInput) dateInput.value = key;
+      renderStudyCalendar();
+      showCalendarTasks();
+    };
+    grid.appendChild(button);
+  }
+}
+
+function changeCalendarMonth(amount) {
+  calendarViewDate = new Date(
+    calendarViewDate.getFullYear(),
+    calendarViewDate.getMonth() + amount,
+    1
+  );
+  renderStudyCalendar();
+}
 
 function showCalendarTasks() {
   const date = document.getElementById("calendarDate")?.value;
   const results = document.getElementById("calendarResults");
-
   if (!results) return;
 
   if (!date) {
@@ -897,7 +1044,7 @@ function showCalendarTasks() {
   }
 
   results.innerHTML = "";
-
+  const generated = generatedStudyPlan[date] || [];
   const matchingSchedules = schedules.filter(s => s.date === date);
   const matchingTasks = tasks.filter(t => t.deadline === date);
 
@@ -905,12 +1052,48 @@ function showCalendarTasks() {
   heading.textContent = "Activities for " + date;
   results.appendChild(heading);
 
+  if (generated.length) {
+    const generatedHeading = document.createElement("h4");
+    generatedHeading.textContent = "Generated Study Schedule";
+    results.appendChild(generatedHeading);
+
+    generated.slice().sort((a, b) => a.start - b.start).forEach(item => {
+      const card = document.createElement("div");
+      card.className = item.type === "break" ? "generated-task bio-break-card" : "generated-task";
+
+      const time = document.createElement("p");
+      time.className = "schedule-time";
+      time.textContent = formatTimeRange(item.start, item.end);
+
+      const title = document.createElement("h4");
+      title.textContent = item.subject;
+
+      const detail = document.createElement("p");
+      detail.textContent = item.type === "break"
+        ? "5-minute Bio Break"
+        : (item.topic || "") + " | " + (item.priority || "Medium") + " Priority";
+
+      card.append(time, title, detail);
+
+      if (item.type === "study") {
+        const label = document.createElement("label");
+        label.className = "generated-checklist";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = Boolean(item.done);
+        checkbox.onchange = () => toggleGeneratedTask(date, item.id, checkbox.checked);
+        const text = document.createElement("span");
+        text.textContent = item.done ? "Completed" : "Mark as completed";
+        label.append(checkbox, text);
+        card.appendChild(label);
+      }
+      results.appendChild(card);
+    });
+  }
+
   matchingSchedules.forEach(schedule => {
     const p = document.createElement("p");
-    p.textContent =
-      schedule.subject + " (" +
-      schedule.start + " - " + schedule.end + ")";
-
+    p.textContent = schedule.subject + " (" + schedule.start + " - " + schedule.end + ")";
     results.appendChild(p);
   });
 
@@ -920,13 +1103,12 @@ function showCalendarTasks() {
     results.appendChild(p);
   });
 
-  if (!matchingSchedules.length && !matchingTasks.length) {
+  if (!generated.length && !matchingSchedules.length && !matchingTasks.length) {
     const p = document.createElement("p");
     p.textContent = "No activities scheduled.";
     results.appendChild(p);
   }
 }
-
 
 // ==========================================
 // STUDENT PROFILE
@@ -1113,7 +1295,7 @@ function updateTutorialLanguage() {
       "Enter your subject, topic, deadline, priority, and study hours. Add more tasks if needed, then tap Generate My Study Plan.",
       "Add your activities and mark them complete when finished.",
       "Choose your study duration and tap Start. Use Pause or Reset when needed.",
-      "Select a date to check your scheduled activities.",
+      "Use the monthly calendar to select a date and view generated study sessions. Mark study sessions complete using their checkboxes.",
       "Check your completed tasks and progress percentage.",
       "Enter your name and save your profile."
     ],
@@ -1138,7 +1320,7 @@ function updateTutorialLanguage() {
       "Ilagay ang asignatura, paksa, deadline, prayoridad, at oras ng pag-aaral. Magdagdag ng iba pang gawain kung kinakailangan, pagkatapos ay pindutin ang Generate My Study Plan.",
       "Magdagdag ng mga gawain at markahan ang mga ito kapag natapos na.",
       "Piliin ang tagal ng pag-aaral at pindutin ang Start. Gamitin ang Pause o Reset kung kinakailangan.",
-      "Pumili ng petsa upang makita ang iyong mga nakatakdang gawain.",
+      "Gamitin ang buwanang kalendaryo upang pumili ng petsa at makita ang mga iskedyul. Lagyan ng tsek ang mga natapos na sesyon.",
       "Tingnan ang mga natapos na gawain at porsiyento ng iyong progreso.",
       "Ilagay ang iyong pangalan at i-save ang iyong profile."
     ],
@@ -1179,6 +1361,7 @@ function initializeApp() {
     nameInput.value = name;
   }
 
+  generatedStudyPlan = loadObject("generatedStudyPlan");
   updateDashboard();
   updateTimerDisplay();
   applyLanguage();
@@ -1195,6 +1378,10 @@ function initializeApp() {
       String(today.getDate()).padStart(2, "0")
     ].join("-");
   }
+
+  calendarViewDate = new Date();
+  renderStudyCalendar();
+  showCalendarTasks();
 }
 
 
@@ -1206,6 +1393,14 @@ if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", initializeApp);
 } else {
   initializeApp();
+}
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./service-worker.js")
+      .then(() => console.log("STUDYSMART offline mode enabled"))
+      .catch(error => console.error("Offline setup failed:", error));
+  });
 }
 
       

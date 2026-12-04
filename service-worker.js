@@ -1,52 +1,92 @@
-const CACHE_NAME = "studysmart-v1";
 
-const APP_FILES = [
+const CACHE_NAME = "studysmart-v2";
+
+const FILES_TO_CACHE = [
   "./",
   "./index.html",
   "./style.css",
-  "./app.js",
-  "./manifest.json",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./app.js"
 ];
 
-// INSTALL AND CACHE FILES
 self.addEventListener("install", event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      return cache.addAll(APP_FILES);
-    })
+    caches.open(CACHE_NAME).then(cache =>
+      cache.addAll(FILES_TO_CACHE)
+    )
   );
+
   self.skipWaiting();
 });
 
-// ACTIVATE AND CLEAN OLD CACHE
 self.addEventListener("activate", event => {
   event.waitUntil(
-    caches.keys().then(keys => {
-      return Promise.all(
+    caches.keys().then(keys =>
+      Promise.all(
         keys
-          .filter(key => key !== CACHE_NAME)
+          .filter(key =>
+            key.startsWith("studysmart-") &&
+            key !== CACHE_NAME
+          )
           .map(key => caches.delete(key))
-      );
-    })
+      )
+    )
   );
+
   self.clients.claim();
 });
 
-// LOAD CACHED FILES WHEN OFFLINE
 self.addEventListener("fetch", event => {
-  if (event.request.method !== "GET") return;
+  const request = event.request;
+
+  if (request.method !== "GET") return;
+
+  // Do not intercept requests to other websites,
+  // such as Google Fonts.
+  if (new URL(request.url).origin !== self.location.origin) {
+    return;
+  }
 
   event.respondWith(
-    caches.match(event.request).then(cached => {
-      if (cached) return cached;
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cachedResponse = await cache.match(request);
 
-      return fetch(event.request).catch(() => {
-        if (event.request.mode === "navigate") {
-          return caches.match("./index.html");
+      // For app pages, try the network first so updates
+      // can be received, then use the cached page offline.
+      if (request.mode === "navigate") {
+        try {
+          const response = await fetch(request);
+
+          if (response.ok) {
+            await cache.put("./index.html", response.clone());
+          }
+
+          return response;
+        } catch (error) {
+          return (
+            cachedResponse ||
+            await cache.match("./index.html")
+          );
         }
-      });
-    })
+      }
+
+      // For CSS, JavaScript, and other local files.
+      if (cachedResponse) return cachedResponse;
+
+      try {
+        const response = await fetch(request);
+
+        if (response.ok) {
+          await cache.put(request, response.clone());
+        }
+
+        return response;
+      } catch (error) {
+        return new Response("You are offline and this file is not cached.", {
+          status: 503,
+          statusText: "Offline"
+        });
+      }
+    })()
   );
 });

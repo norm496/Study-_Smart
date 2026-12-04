@@ -15,6 +15,28 @@
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="stylesheet" href="./style.css">
+  <style>
+    .generated-checklist { display:flex; align-items:center; gap:9px; margin-top:10px; cursor:pointer; }
+    .generated-checklist input { width:18px; height:18px; accent-color:#7254b5; }
+    .generated-completed { text-decoration:line-through; opacity:.65; }
+    .bio-break-card { border-left:4px solid #42a88a; }
+    .study-calendar { margin:16px 0; padding:14px; border-radius:16px; background:rgba(255,255,255,.72); }
+    .calendar-controls { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .calendar-controls h3 { margin:0; text-align:center; }
+    .calendar-controls button { min-width:38px; min-height:38px; border-radius:10px; }
+    .study-calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; margin-top:12px; }
+    .calendar-weekday { text-align:center; font-size:.78rem; font-weight:700; padding:7px 0; }
+    .calendar-day { min-height:40px; padding:4px; border-radius:10px; border:1px solid transparent; background:rgba(120,100,170,.10); }
+    .calendar-day.has-schedule { border-color:#42a88a; font-weight:700; position:relative; }
+    .calendar-day.has-schedule::after { content:""; display:block; width:5px; height:5px; border-radius:50%; background:#279b76; margin:2px auto 0; }
+    .calendar-day.selected { background:#7254b5; color:white; }
+    .calendar-day.selected.has-schedule::after { background:white; }
+    .calendar-empty { min-height:40px; }
+    .calendar-legend { font-size:.8rem; opacity:.75; margin-bottom:0; }
+    #calendarResults { margin-top:16px; }
+    @media (max-width:380px) { .calendar-day { min-height:34px; font-size:.85rem; } .study-calendar { padding:9px; } }
+  </style>
+
 </head>
 
 <body>
@@ -268,12 +290,23 @@
     <section id="calendar" class="page">
 
       <h2>Study Calendar</h2>
+      <p>Choose a date to view your generated study sessions and other activities.</p>
 
-      <label>Select Date</label>
+      <div class="study-calendar">
+        <div class="calendar-controls">
+          <button type="button" onclick="changeCalendarMonth(-1)" aria-label="Previous month">‹</button>
+          <h3 id="calendarMonthLabel">Month Year</h3>
+          <button type="button" onclick="changeCalendarMonth(1)" aria-label="Next month">›</button>
+        </div>
+        <div id="studyCalendarGrid" class="study-calendar-grid"></div>
+        <p class="calendar-legend">● Dates with a saved schedule are marked.</p>
+      </div>
+
+      <label for="calendarDate">Selected Date</label>
       <input type="date" id="calendarDate">
 
       <button class="primary" type="button" onclick="showCalendarTasks()">
-        View Tasks
+        View Activities
       </button>
 
       <div id="calendarResults"></div>
